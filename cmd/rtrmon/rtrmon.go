@@ -246,12 +246,36 @@ type Client struct {
 	rtrExpire  uint32
 }
 
-func NewClient() *Client {
+func NewClient(validateCert bool, validateSSH bool, sshServerKey string) *Client {
 	return &Client{
-		compLock:    &sync.RWMutex{},
-		vrps:        make(VRPMap),
-		compRtrLock: &sync.RWMutex{},
-		vrpsRtr:     make(VRPMap),
+		compLock:     &sync.RWMutex{},
+		vrps:         make(VRPMap),
+		compRtrLock:  &sync.RWMutex{},
+		vrpsRtr:      make(VRPMap),
+		ValidateCert: validateCert,
+		ValidateSSH:  validateSSH,
+		SSHServerKey: sshServerKey,
+	}
+}
+
+func (c *Client) tlsConfig() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: !c.ValidateCert,
+		MinVersion:         tls.VersionTLS12,
+	}
+}
+
+func (c *Client) sshHostKeyCallback(id int) ssh.HostKeyCallback {
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		serverKeyHash := ssh.FingerprintSHA256(key)
+		if c.ValidateSSH {
+			expected := strings.TrimPrefix(c.SSHServerKey, "SHA256:")
+			if serverKeyHash != fmt.Sprintf("SHA256:%s", expected) {
+				return fmt.Errorf("server key hash %v is different than expected key hash SHA256:%v", serverKeyHash, expected)
+			}
+		}
+		log.Infof("%d: Connected to server %v via ssh. Fingerprint: %v", id, remote.String(), serverKeyHash)
+		return nil
 	}
 }
 
@@ -285,22 +309,11 @@ func (c *Client) Start(id int, ch chan int) {
 
 			clientSession := rtr.NewClientSession(cc, c)
 
-			configTLS := &tls.Config{
-				InsecureSkipVerify: !c.ValidateCert,
-			}
+			configTLS := c.tlsConfig()
 			configSSH := &ssh.ClientConfig{
-				Auth: make([]ssh.AuthMethod, 0),
-				User: c.SSHAuthUser,
-				HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-					serverKeyHash := ssh.FingerprintSHA256(key)
-					if c.ValidateSSH {
-						if serverKeyHash != fmt.Sprintf("SHA256:%v", c.SSHServerKey) {
-							return fmt.Errorf("server key hash %v is different than expected key hash SHA256:%v", serverKeyHash, c.SSHServerKey)
-						}
-					}
-					log.Infof("%d: Connected to server %v via ssh. Fingerprint: %v", id, remote.String(), serverKeyHash)
-					return nil
-				},
+				Auth:            make([]ssh.AuthMethod, 0),
+				User:            c.SSHAuthUser,
+				HostKeyCallback: c.sshHostKeyCallback(id),
 			}
 			if c.authType == METHOD_PASSWORD {
 				password := c.SSHAuthPassword
@@ -945,7 +958,7 @@ func main() {
 	fc.EnableLastModified = !*DisableConditionalRequests
 	fc.UserAgent = *UserAgent
 
-	c1 := NewClient()
+	c1 := NewClient(*PrimaryValidateCert, *PrimaryValidateSSH, *PrimarySSHServerKey)
 	var ok bool
 	c1.authType, ok = authToId[*PrimarySSHAuth]
 	if !ok {
@@ -982,7 +995,7 @@ func main() {
 		c1.keyBytes = keyBytes
 	}
 
-	c2 := NewClient()
+	c2 := NewClient(*SecondaryValidateCert, *SecondaryValidateSSH, *SecondarySSHServerKey)
 	c2.authType, ok = authToId[*SecondarySSHAuth]
 	if !ok {
 		log.Fatalf("Auth type %v unknown", *SecondarySSHAuth)
