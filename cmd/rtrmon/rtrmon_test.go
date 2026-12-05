@@ -1,10 +1,21 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"strings"
 	"testing"
 	"time"
 
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/bgp/stayrtr/prefixfile"
 )
@@ -171,4 +182,107 @@ func testDataFile() *prefixfile.RPKIList {
 		BgpSecKeys: []prefixfile.BgpSecKeyJson{},
 	}
 	return &stuff
+}
+
+func TestNewClientValidationSettings(t *testing.T) {
+	client := NewClient(true, true, "sha256key")
+	if !client.ValidateCert || !client.ValidateSSH || client.SSHServerKey != "sha256key" {
+		t.Fatalf("validation settings not applied: %+v", client)
+	}
+}
+
+func TestTLSConfigValidation(t *testing.T) {
+	validated := NewClient(true, false, "").tlsConfig()
+	if validated.InsecureSkipVerify {
+		t.Fatal("validated TLS config disables certificate checking")
+	}
+	if validated.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("MinVersion = %d, want %d", validated.MinVersion, tls.VersionTLS12)
+	}
+
+	unvalidated := NewClient(false, false, "").tlsConfig()
+	if !unvalidated.InsecureSkipVerify {
+		t.Fatal("unvalidated TLS config verifies certificates")
+	}
+}
+
+func TestSSHHostKeyValidation(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
+	fingerprint := strings.TrimPrefix(ssh.FingerprintSHA256(key), "SHA256:")
+
+	client := NewClient(true, true, fingerprint)
+	if err := client.sshHostKeyCallback(1)("host", addr, key); err != nil {
+		t.Fatalf("valid host key rejected: %v", err)
+	}
+
+	client.SSHServerKey = "different"
+	if err := client.sshHostKeyCallback(1)("host", addr, key); err == nil {
+		t.Fatal("unexpected host key accepted")
+	}
+
+	unvalidated := NewClient(true, false, "")
+	if err := unvalidated.sshHostKeyCallback(1)("host", addr, key); err != nil {
+		t.Fatalf("host key rejected when validation is disabled: %v", err)
+	}
+}
+
+func TestTLSConfigRejectsSelfSignedCertificate(t *testing.T) {
+	certificate := selfSignedCertificate(t)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			if tlsConn, ok := conn.(*tls.Conn); ok {
+				tlsConn.Handshake()
+			}
+			conn.Close()
+		}
+	}()
+
+	if _, err := tls.Dial("tcp", listener.Addr().String(), NewClient(true, false, "").tlsConfig()); err == nil {
+		t.Fatal("connection to a self-signed certificate succeeded with validation enabled")
+	}
+	conn, err := tls.Dial("tcp", listener.Addr().String(), NewClient(false, false, "").tlsConfig())
+	if err != nil {
+		t.Fatalf("connection with validation disabled failed: %v", err)
+	}
+	conn.Close()
+}
+
+func selfSignedCertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "wrong.example"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		DNSNames:     []string{"wrong.example"},
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
