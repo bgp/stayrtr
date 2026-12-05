@@ -19,6 +19,11 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+const (
+	clientSendTimeout  = 10 * time.Second
+	clientWriteTimeout = 10 * time.Second
+)
+
 func GenerateSessionId() uint16 {
 	return uint16(rand.Intn(math.MaxUint16 + 1))
 }
@@ -411,8 +416,9 @@ func (s *Server) SetVersionEnforced(adapt bool) {
 }
 
 func (s *Server) SetMaxConnections(maxconn int) {
-	if s.connected > maxconn {
-		todisconnect := s.connected - maxconn
+	connected := s.connectionCount()
+	if connected > maxconn {
+		todisconnect := connected - maxconn
 		clients := s.GetClientList()
 		if s.log != nil {
 			s.log.Debugf("Too many clients connected, disconnecting first %v", todisconnect)
@@ -549,7 +555,7 @@ func (s *Server) acceptClientSSH(tcpconn net.Conn) error {
 	}
 
 	go func() {
-		s.connected++
+		s.addConnection()
 		cont := true
 		for cont {
 			select {
@@ -601,13 +607,31 @@ func (s *Server) acceptClientSSH(tcpconn net.Conn) error {
 				}
 			}
 		}
-		s.connected--
+		s.removeConnection()
 		tcpconn.Close()
 	}()
 	return nil
 }
 
 type ClientCallback func(net.Conn) error
+
+func (s *Server) addConnection() {
+	s.clientlock.Lock()
+	s.connected++
+	s.clientlock.Unlock()
+}
+
+func (s *Server) removeConnection() {
+	s.clientlock.Lock()
+	s.connected--
+	s.clientlock.Unlock()
+}
+
+func (s *Server) connectionCount() int {
+	s.clientlock.RLock()
+	defer s.clientlock.RUnlock()
+	return s.connected
+}
 
 func (s *Server) loopTCP(tcplist net.Listener, logEnv string, clientCallback ClientCallback) error {
 	for {
@@ -619,14 +643,14 @@ func (s *Server) loopTCP(tcplist net.Listener, logEnv string, clientCallback Cli
 			continue
 		}
 
-		if s.maxconn > 0 && s.connected >= s.maxconn {
+		if s.maxconn > 0 && s.connectionCount() >= s.maxconn {
 			if s.log != nil {
 				s.log.Warnf("Could not accept %s connection from %v (not enough slots available: %d)", logEnv, tcpconn.RemoteAddr(), s.maxconn)
 			}
 			tcpconn.Close()
 		} else {
 			if s.log != nil {
-				s.log.Infof("Accepted %s connection from %v (%d/%d)", logEnv, tcpconn.RemoteAddr(), s.connected+1, s.maxconn)
+				s.log.Infof("Accepted %s connection from %v (%d/%d)", logEnv, tcpconn.RemoteAddr(), s.connectionCount()+1, s.maxconn)
 			}
 			if clientCallback != nil {
 				err := clientCallback(tcpconn)
@@ -667,7 +691,8 @@ func (s *Server) NotifyClientsLatest() {
 	serial, _ := s.GetCurrentSerial()
 	clients := s.GetClientList()
 	for _, c := range clients {
-		c.Notify(s.GetSessionId(c.GetVersion()), serial)
+		sessionId := s.GetSessionId(c.GetVersion())
+		go c.Notify(sessionId, serial)
 	}
 }
 
@@ -679,6 +704,9 @@ func ClientFromConn(tcpconn net.Conn, handler RTRServerEventHandler, simpleHandl
 		handler:       handler,
 		simpleHandler: simpleHandler,
 		transmits:     make(chan PDU, 256),
+		done:          make(chan struct{}),
+		sendTimeout:   clientSendTimeout,
+		writeTimeout:  clientWriteTimeout,
 	}
 }
 
@@ -701,6 +729,12 @@ type Client struct {
 
 	transmits chan PDU
 	cancel    context.CancelFunc
+
+	sendTimeout  time.Duration
+	writeTimeout time.Duration
+
+	disconnectOnce sync.Once
+	done           chan struct{}
 
 	enforceVersion      bool
 	disableVersionCheck bool
@@ -791,9 +825,22 @@ func (c *Client) sendLoop(ctx context.Context) error {
 	for {
 		select {
 		case pdu := <-c.transmits:
-			c.wr.Write(pdu.Bytes())
+			if c.writeTimeout > 0 {
+				if deadlineSetter, ok := c.wr.(interface{ SetWriteDeadline(time.Time) error }); ok {
+					deadlineSetter.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+				}
+			}
+			if _, err := c.wr.Write(pdu.Bytes()); err != nil {
+				if c.log != nil {
+					c.log.Debugf("%v: write failed: %v", c.String(), err)
+				}
+				c.Disconnect()
+				return err
+			}
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-c.done:
+			return nil
 		}
 	}
 }
@@ -864,6 +911,7 @@ func (c *Client) readLoop(ctx context.Context) error {
 
 func (c *Client) Start() {
 	defer c.tcpconn.Close()
+	defer c.Disconnect()
 
 	if c.handler != nil {
 		c.handler.ClientConnected(c)
@@ -1080,7 +1128,26 @@ func (c *Client) SendData(sd SendableData) {
 }
 
 func (c *Client) SendRawPDU(pdu PDU) {
-	c.transmits <- pdu
+	select {
+	case c.transmits <- pdu:
+		return
+	case <-c.done:
+		return
+	default:
+	}
+
+	timer := time.NewTimer(c.sendTimeout)
+	defer timer.Stop()
+
+	select {
+	case c.transmits <- pdu:
+	case <-c.done:
+	case <-timer.C:
+		if c.log != nil {
+			c.log.Warnf("%v: send queue full for %v, disconnecting slow client", c.String(), c.sendTimeout)
+		}
+		c.Disconnect()
+	}
 }
 
 func (c *Client) SendPDU(pdu PDU) {
@@ -1089,11 +1156,19 @@ func (c *Client) SendPDU(pdu PDU) {
 }
 
 func (c *Client) Disconnect() {
-	if c.log != nil {
-		c.log.Infof("Disconnecting client %v", c.String())
-	}
-	if c.handler != nil {
-		c.handler.ClientDisconnected(c)
-	}
-	c.cancel()
+	c.disconnectOnce.Do(func() {
+		if c.log != nil {
+			c.log.Infof("Disconnecting client %v", c.String())
+		}
+		close(c.done)
+		if c.cancel != nil {
+			c.cancel()
+		}
+		if c.tcpconn != nil {
+			c.tcpconn.Close()
+		}
+		if c.handler != nil {
+			c.handler.ClientDisconnected(c)
+		}
+	})
 }
