@@ -713,6 +713,7 @@ func run() error {
 		KeepDifference:  3,
 		Log:             log.StandardLogger(),
 		LogVerbose:      *LogVerbose,
+		MaxConn:         *MaxConn,
 
 		RefreshInterval: uint32(*RefreshRTR),
 		RetryInterval:   uint32(*RetryRTR),
