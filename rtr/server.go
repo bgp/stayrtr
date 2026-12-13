@@ -146,6 +146,7 @@ type Server struct {
 	sdListDiff      [][]SendableData
 	sdCurrent       []SendableData
 	sdCurrentSerial uint32
+	sdLoaded        bool
 	keepDiff        int
 
 	pduRefreshInterval uint32
@@ -280,15 +281,18 @@ func ApplyDiff(diff, prevSDs []SendableData) []SendableData {
 	}
 	for _, item := range diff {
 		if item.GetFlag() == FLAG_ADDED {
+			if prevItemFlag, exists := prevSDsMap[item.HashKey()]; exists && prevItemFlag == FLAG_REMOVED {
+				continue
+			}
 			rcopy := item.Copy()
 			newSDs = append(newSDs, rcopy)
 		} else if item.GetFlag() == FLAG_REMOVED {
-			citem, exists := prevSDsMap[item.HashKey()]
+			prevItemFlag, exists := prevSDsMap[item.HashKey()]
 			if !exists {
 				rcopy := item.Copy()
 				newSDs = append(newSDs, rcopy)
 			} else {
-				if citem == FLAG_REMOVED {
+				if prevItemFlag == FLAG_REMOVED {
 					rcopy := item.Copy()
 					newSDs = append(newSDs, rcopy)
 				}
@@ -345,11 +349,11 @@ func (s *Server) getCurrentSerial() (uint32, bool) {
 }
 
 func (s *Server) generateSerial() uint32 {
-	newserial := s.sdCurrentSerial
-	if len(s.sdCurrent) > 0 {
-		newserial++
+	if !s.sdLoaded {
+		s.sdLoaded = true
+		return s.sdCurrentSerial
 	}
-	return newserial
+	return s.sdCurrentSerial + 1
 }
 
 func (s *Server) CountSDs() int {
@@ -381,7 +385,7 @@ func (s *Server) AddData(new []SendableData) bool {
 
 func (s *Server) AddSDsDiff(diff []SendableData) {
 	s.sdlock.RLock()
-	nextDiff := make([][]SendableData, len(s.sdListDiff)+1)
+	nextDiff := make([][]SendableData, len(s.sdListDiff))
 	for i, prevSDs := range s.sdListDiff {
 		nextDiff[i] = ApplyDiff(diff, prevSDs)
 	}

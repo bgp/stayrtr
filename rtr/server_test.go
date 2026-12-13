@@ -162,7 +162,7 @@ func TestApplyDiff(t *testing.T) {
 
 	vrps := ApplyDiff(diffSD, prevVrpsAsSD)
 
-	assert.Len(t, vrps, 6)
+	assert.Len(t, vrps, 5)
 	assert.Equal(t, vrps[0].(*VRP).ASN, uint32(65001))
 	assert.Equal(t, vrps[0].(*VRP).GetFlag(), uint8(FLAG_ADDED))
 	assert.Equal(t, vrps[1].(*VRP).ASN, uint32(65005))
@@ -173,8 +173,6 @@ func TestApplyDiff(t *testing.T) {
 	assert.Equal(t, vrps[3].(*VRP).GetFlag(), uint8(FLAG_REMOVED))
 	assert.Equal(t, vrps[4].(*VRP).ASN, uint32(65006))
 	assert.Equal(t, vrps[4].(*VRP).GetFlag(), uint8(FLAG_REMOVED))
-	assert.Equal(t, vrps[5].(*VRP).ASN, uint32(65007))
-	assert.Equal(t, vrps[5].(*VRP).GetFlag(), uint8(FLAG_ADDED))
 }
 
 func TestComputeDiffBGPSEC(t *testing.T) {
