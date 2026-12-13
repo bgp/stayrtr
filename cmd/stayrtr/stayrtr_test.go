@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	rtr "github.com/bgp/stayrtr/lib"
 	"github.com/bgp/stayrtr/prefixfile"
+	rtr "github.com/bgp/stayrtr/rtr"
 	"github.com/google/go-cmp/cmp"
 )
 

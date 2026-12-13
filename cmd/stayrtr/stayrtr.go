@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
-	rtr "github.com/bgp/stayrtr/lib"
 	"github.com/bgp/stayrtr/metrics"
 	"github.com/bgp/stayrtr/ossec"
 	"github.com/bgp/stayrtr/prefixfile"
+	rtr "github.com/bgp/stayrtr/rtr"
 	"github.com/bgp/stayrtr/utils"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"

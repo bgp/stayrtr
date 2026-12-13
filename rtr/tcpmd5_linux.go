@@ -1,6 +1,6 @@
 //go:build linux
 
-package rtrlib
+package rtr
 
 import (
 	"errors"

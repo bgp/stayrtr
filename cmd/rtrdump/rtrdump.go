@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 
-	rtr "github.com/bgp/stayrtr/lib"
 	"github.com/bgp/stayrtr/prefixfile"
+	rtr "github.com/bgp/stayrtr/rtr"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/crypto/ssh"
 )

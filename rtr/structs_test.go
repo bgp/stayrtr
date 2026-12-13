@@ -1,4 +1,4 @@
-package rtrlib
+package rtr
 
 import (
 	"runtime"
