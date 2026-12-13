@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	rtr "github.com/bgp/stayrtr/lib"
+	rtr "github.com/bgp/stayrtr/rtr"
 	"github.com/bgp/stayrtr/metrics"
 	"github.com/bgp/stayrtr/ossec"
 	"github.com/bgp/stayrtr/prefixfile"

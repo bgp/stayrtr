@@ -36,7 +36,7 @@ vet:
 
 .PHONY: test
 test:
-	go test -v github.com/bgp/stayrtr/lib
+	go test -v github.com/bgp/stayrtr/rtr
 	go test -v github.com/bgp/stayrtr/prefixfile
 	go test -v github.com/bgp/stayrtr/cmd/rtrmon
 	go test -v github.com/bgp/stayrtr/cmd/stayrtr
