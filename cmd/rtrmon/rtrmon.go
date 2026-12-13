@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	rtr "github.com/bgp/stayrtr/rtr"
 	"github.com/bgp/stayrtr/prefixfile"
+	rtr "github.com/bgp/stayrtr/rtr"
 	"github.com/bgp/stayrtr/utils"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
