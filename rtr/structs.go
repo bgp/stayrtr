@@ -683,15 +683,15 @@ func Decode(rdr io.Reader) (PDU, error) {
 			return nil, fmt.Errorf("wrong length for Error Report PDU: %d < 8", len(toread))
 		}
 		lenPdu := binary.BigEndian.Uint32(toread[0:4])
-		if len(toread) < int(lenPdu)+8 {
-			return nil, fmt.Errorf("wrong length for Error Report PDU: %d < %d", len(toread), lenPdu+4)
+		// Compare in uint64: the lengths come from the peer, and both int (on 32-bit
+		// platforms) and uint32 can overflow when the header sizes are added.
+		if uint64(len(toread)) < uint64(lenPdu)+8 {
+			return nil, fmt.Errorf("wrong length for Error Report PDU: %d < %d", len(toread), uint64(lenPdu)+8)
 		}
 		errPdu := toread[4 : lenPdu+4]
 		lenErrText := binary.BigEndian.Uint32(toread[lenPdu+4 : lenPdu+8])
-		// int casting for each value is needed here to prevent an uint32 overflow that could result in
-		// upper bound being lower than lower bound causing a crash
-		if len(toread) < int(lenPdu)+8+int(lenErrText) {
-			return nil, fmt.Errorf("wrong length for Error Report PDU: %d < %d", len(toread), lenPdu+8+lenErrText)
+		if uint64(len(toread)) < uint64(lenPdu)+8+uint64(lenErrText) {
+			return nil, fmt.Errorf("wrong length for Error Report PDU: %d < %d", len(toread), uint64(lenPdu)+8+uint64(lenErrText))
 		}
 		errMsg := string(toread[lenPdu+8 : lenPdu+8+lenErrText])
 		return &PDUErrorReport{
