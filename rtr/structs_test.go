@@ -1,7 +1,9 @@
 package rtr
 
 import (
+	"encoding/binary"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -57,5 +59,23 @@ func TestPDUPrefixStructSize(t *testing.T) {
 	}
 	if diff := cmp.Diff(int(unsafe.Sizeof(PDUIPv6Prefix{})), pduIPv6PrefixSize); diff != "" {
 		t.Fatalf("unexpected PDUIPv6Prefix struct size (-want +got):\n%s", diff)
+	}
+}
+
+func TestDecodeErrorReportOversizedLengths(t *testing.T) {
+	for _, lengths := range [][2]uint32{
+		{0xfffffffc, 0},
+		{0, 0xfffffff9},
+		{0xfffffff8, 0},
+		{0, 0xffffffff},
+	} {
+		pdu := []byte{PROTOCOL_VERSION_1, PDU_ID_ERROR_REPORT, 0, 0, 0, 0, 0, 16}
+		pdu = binary.BigEndian.AppendUint32(pdu, lengths[0])
+		pdu = binary.BigEndian.AppendUint32(pdu, lengths[1])
+
+		_, err := DecodeBytes(pdu)
+		if err == nil || !strings.Contains(err.Error(), "wrong length for Error Report PDU") {
+			t.Errorf("lengths %#x: got error %v, want wrong length for Error Report PDU", lengths, err)
+		}
 	}
 }
